@@ -1,0 +1,91 @@
+name: Publish Debug APK Release
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "apk-distribution/app-debug.apk"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish-apk:
+    name: Validate and Publish Debug APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Validate prebuilt APK and checksum
+        id: validate
+        run: |
+          APK_PATH="apk-distribution/app-debug.apk"
+          SHA_PATH="apk-distribution/app-debug.apk.sha256"
+
+          if [ ! -s "$APK_PATH" ]; then
+            echo "Error: $APK_PATH is missing or empty." >&2
+            exit 1
+          fi
+
+          if [ ! -f "$SHA_PATH" ]; then
+            echo "Error: $SHA_PATH is missing." >&2
+            exit 1
+          fi
+
+          (cd apk-distribution && sha256sum -c app-debug.apk.sha256)
+          unzip -tq "$APK_PATH"
+
+          APK_SIZE_BYTES=$(stat -c%s "$APK_PATH")
+          APK_SIZE_HUMAN=$(numfmt --to=iec-i --suffix=B "$APK_SIZE_BYTES")
+          APK_SHA256=$(awk '{print $1}' "$SHA_PATH")
+
+          echo "size_bytes=$APK_SIZE_BYTES" >> "$GITHUB_OUTPUT"
+          echo "size_human=$APK_SIZE_HUMAN" >> "$GITHUB_OUTPUT"
+          echo "sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
+
+      - name: Stage APK asset for release upload
+        run: |
+          cp apk-distribution/app-debug.apk "${{ runner.temp }}/app-debug.apk"
+
+      - name: Create GitHub Release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="debug-apk-build-${{ github.run_number }}-${{ github.run_attempt }}"
+          SIZE_HUMAN="${{ steps.validate.outputs.size_human }}"
+          SIZE_BYTES="${{ steps.validate.outputs.size_bytes }}"
+          SHA256="${{ steps.validate.outputs.sha256 }}"
+
+          cat <<EOF > "${{ runner.temp }}/release-notes.md"
+          Prebuilt debug APK published automatically.
+
+          - **Application**: GFX Lite (\`com.aistudio.gfxlite.kqzmpw\`)
+          - **Size**: ${SIZE_HUMAN} (${SIZE_BYTES} bytes)
+          - **SHA-256**: \`${SHA256}\`
+          - **Direct Download**: https://github.com/${{ github.repository }}/releases/latest/download/app-debug.apk
+          EOF
+
+          RELEASE_URL=$(gh release create "$TAG" "${{ runner.temp }}/app-debug.apk" \
+            --latest \
+            --title "GFX Lite Debug APK (Build ${{ github.run_number }}.${{ github.run_attempt }})" \
+            --notes-file "${{ runner.temp }}/release-notes.md")
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "url=$RELEASE_URL" >> "$GITHUB_OUTPUT"
+
+      - name: Write workflow step summary
+        run: |
+          {
+            echo "### Debug APK Release Published"
+            echo ""
+            echo "- **Release Tag**: \`${{ steps.release.outputs.tag }}\`"
+            echo "- **APK Size**: ${{ steps.validate.outputs.size_human }} (${{ steps.validate.outputs.size_bytes }} bytes)"
+            echo "- **SHA-256**: \`${{ steps.validate.outputs.sha256 }}\`"
+            echo "- **Release URL**: ${{ steps.release.outputs.url }}"
+            echo "- **Direct APK Download**: https://github.com/${{ github.repository }}/releases/latest/download/app-debug.apk"
+          } >> "$GITHUB_STEP_SUMMARY"
