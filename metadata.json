@@ -1,0 +1,6 @@
+{
+  "name": "GFX Lite",
+  "description": "Game graphics and performance lite optimizer with real-time device telemetry and Shizuku integration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
