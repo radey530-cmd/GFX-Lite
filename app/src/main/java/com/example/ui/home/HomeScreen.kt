@@ -9,7 +9,9 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -97,6 +99,7 @@ fun HomeScreen(
     onOpenPermissions: () -> Unit,
     onOpenCapabilities: () -> Unit,
     onOpenAbout: () -> Unit,
+    onOpenShizukuDiagnostics: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: HomeViewModel = hiltViewModel()
 ) {
@@ -189,7 +192,9 @@ fun HomeScreen(
                     ) {
                         ShizukuStatusStrip(
                             status = uiState.shizukuStatus,
-                            onActionClick = viewModel::onShizukuChipClicked
+                            onActionClick = viewModel::onShizukuChipClicked,
+                            onRecheckClick = viewModel::recheckShizuku,
+                            onLongPressDiagnostics = onOpenShizukuDiagnostics
                         )
 
                         BoosterQuickChips(
@@ -589,10 +594,13 @@ private fun BoosterPillChip(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ShizukuStatusStrip(
     status: ShizukuStatus,
-    onActionClick: () -> Unit
+    onActionClick: () -> Unit,
+    onRecheckClick: () -> Unit,
+    onLongPressDiagnostics: () -> Unit
 ) {
     val (label, dotColor, actionLabel) = when (status) {
         ShizukuStatus.READY -> Triple(
@@ -608,7 +616,7 @@ private fun ShizukuStatusStrip(
         ShizukuStatus.NOT_RUNNING -> Triple(
             gfxString(R.string.shizuku_not_running),
             GfxColors.StatusPartial,
-            gfxString(R.string.verifier_action_wireless_help)
+            gfxString(R.string.verifier_action_open_shizuku)
         )
         ShizukuStatus.NOT_INSTALLED -> Triple(
             gfxString(R.string.shizuku_not_installed),
@@ -621,7 +629,12 @@ private fun ShizukuStatusStrip(
         shape = RoundedCornerShape(GfxRadii.Pill),
         color = GfxColors.SurfacePrimary.copy(alpha = 0.86f),
         border = BorderStroke(1.dp, GfxColors.BorderSubtle),
-        modifier = Modifier.testTag("home_shizuku_status_strip")
+        modifier = Modifier
+            .combinedClickable(
+                onClick = onActionClick,
+                onLongClick = onLongPressDiagnostics
+            )
+            .testTag("home_shizuku_status_strip")
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
@@ -650,6 +663,18 @@ private fun ShizukuStatusStrip(
                         fontWeight = FontWeight.SemiBold
                     )
                 }
+            }
+            TextButton(
+                onClick = onRecheckClick,
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("home_shizuku_recheck_button")
+            ) {
+                Text(
+                    text = gfxString(R.string.verifier_action_recheck),
+                    color = GfxColors.TextSecondary,
+                    fontWeight = FontWeight.Medium
+                )
             }
         }
     }

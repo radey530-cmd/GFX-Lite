@@ -1,7 +1,7 @@
 package com.example.domain.engine
 
 import com.example.data.shizuku.ShizukuManager
-import com.example.data.shizuku.ShizukuStatus
+import com.example.data.shizuku.ShizukuReadyResult
 import com.example.domain.model.GameSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -20,8 +20,10 @@ enum class VerificationStatus {
 enum class VerificationFixAction {
     NONE,
     INSTALL_OR_OPEN_SHIZUKU,
+    OPEN_SHIZUKU_APP,
     REQUEST_SHIZUKU_PERMISSION,
     WIRELESS_DEBUGGING_HELP,
+    RECHECK_SHIZUKU,
     OFFER_WM_SIZE_FALLBACK,
     OPEN_TEXTURE_CONSENT,
     NONE_RETRY
@@ -41,7 +43,7 @@ class LightModeApplier @Inject constructor(
 ) {
     suspend fun detectCapabilities(packageName: String? = null): CmdGameCapabilities =
         withContext(Dispatchers.IO) {
-            if (shizukuManager.refreshStatus() != ShizukuStatus.READY) {
+            if (shizukuManager.awaitReady() !is ShizukuReadyResult.Connected) {
                 return@withContext CmdGameCapabilities()
             }
             val helpResult = shizukuManager.execShell("cmd game help").getOrNull()
@@ -71,27 +73,12 @@ class LightModeApplier @Inject constructor(
             )
         }
 
-        when (val status = shizukuManager.refreshStatus()) {
-            ShizukuStatus.NOT_INSTALLED -> return@withContext VerificationItem(
-                featureKey = "light_mode",
-                status = VerificationStatus.FAILED,
-                reason = "Shizuku غير مثبت",
-                fixAction = VerificationFixAction.INSTALL_OR_OPEN_SHIZUKU
-            )
-            ShizukuStatus.NOT_RUNNING -> return@withContext VerificationItem(
-                featureKey = "light_mode",
-                status = VerificationStatus.FAILED,
-                reason = "خدمة Shizuku غير نشطة",
-                fixAction = VerificationFixAction.WIRELESS_DEBUGGING_HELP
-            )
-            ShizukuStatus.NO_PERMISSION -> return@withContext VerificationItem(
-                featureKey = "light_mode",
-                status = VerificationStatus.FAILED,
-                reason = "مطلوب إذن Shizuku",
-                fixAction = VerificationFixAction.REQUEST_SHIZUKU_PERMISSION
-            )
-            ShizukuStatus.READY -> Unit
-        }
+        val readyFailure = ShizukuErrorMapper.toVerificationItem(
+            featureKey = "light_mode",
+            readyResult = shizukuManager.awaitReady(),
+            shizukuManager = shizukuManager
+        )
+        if (readyFailure != null) return@withContext readyFailure
 
         val caps = detectCapabilities(packageName)
         if (!caps.supportsGameCommand || (!caps.supportsDownscale && !caps.supportsFps)) {
@@ -107,19 +94,17 @@ class LightModeApplier @Inject constructor(
         if (!settings.lightModeEnabled) {
             val resetResult = shizukuManager.execShell("cmd game reset $packageName")
             val exec = resetResult.getOrNull()
-                ?: return@withContext VerificationItem(
+                ?: return@withContext ShizukuErrorMapper.fromThrowable(
                     featureKey = "light_mode",
-                    status = VerificationStatus.FAILED,
-                    reason = resetResult.exceptionOrNull()?.message ?: "Shell execution error",
-                    fixAction = VerificationFixAction.NONE_RETRY
+                    throwable = resetResult.exceptionOrNull() ?: IllegalStateException("Shell execution error"),
+                    shizukuManager = shizukuManager
                 )
 
             if (!exec.isSuccess) {
-                return@withContext VerificationItem(
+                return@withContext ShizukuErrorMapper.fromCommandFailure(
                     featureKey = "light_mode",
-                    status = VerificationStatus.FAILED,
-                    reason = exec.stderr.ifBlank { "cmd game reset exit=${exec.exitCode}" },
-                    fixAction = VerificationFixAction.NONE_RETRY
+                    exec = exec,
+                    shizukuManager = shizukuManager
                 )
             }
 
@@ -151,19 +136,17 @@ class LightModeApplier @Inject constructor(
 
         val setResult = shizukuManager.execShell(parts.joinToString(" "))
         val exec = setResult.getOrNull()
-            ?: return@withContext VerificationItem(
+            ?: return@withContext ShizukuErrorMapper.fromThrowable(
                 featureKey = "light_mode",
-                status = VerificationStatus.FAILED,
-                reason = setResult.exceptionOrNull()?.message ?: "Shizuku remote error",
-                fixAction = VerificationFixAction.NONE_RETRY
+                throwable = setResult.exceptionOrNull() ?: IllegalStateException("Shizuku remote error"),
+                shizukuManager = shizukuManager
             )
 
         if (!exec.isSuccess) {
-            return@withContext VerificationItem(
+            return@withContext ShizukuErrorMapper.fromCommandFailure(
                 featureKey = "light_mode",
-                status = VerificationStatus.FAILED,
-                reason = exec.stderr.ifBlank { exec.stdout }.ifBlank { "Exit code ${exec.exitCode}" },
-                fixAction = VerificationFixAction.NONE_RETRY
+                exec = exec,
+                shizukuManager = shizukuManager
             )
         }
 

@@ -126,26 +126,18 @@ class SettingsVerifier @Inject constructor(
                 )
             }
 
-            if (shizukuState != ShizukuStatus.READY) {
-                items += VerificationItem(
-                    featureKey = "shizuku",
-                    status = VerificationStatus.FAILED,
-                    reason = when (shizukuState) {
-                        ShizukuStatus.NOT_INSTALLED -> "Shizuku غير مثبت"
-                        ShizukuStatus.NOT_RUNNING -> "خدمة Shizuku غير نشطة"
-                        ShizukuStatus.NO_PERMISSION -> "مطلوب إذن Shizuku"
-                        ShizukuStatus.READY -> ""
-                    },
-                    fixAction = when (shizukuState) {
-                        ShizukuStatus.NOT_INSTALLED -> VerificationFixAction.INSTALL_OR_OPEN_SHIZUKU
-                        ShizukuStatus.NOT_RUNNING -> VerificationFixAction.WIRELESS_DEBUGGING_HELP
-                        ShizukuStatus.NO_PERMISSION -> VerificationFixAction.REQUEST_SHIZUKU_PERMISSION
-                        ShizukuStatus.READY -> VerificationFixAction.NONE
-                    }
-                )
+            val ready = shizukuManager.awaitReady()
+            val refreshedState = shizukuManager.refreshStatus()
+            val shizukuFailure = ShizukuErrorMapper.toVerificationItem(
+                featureKey = "shizuku",
+                readyResult = ready,
+                shizukuManager = shizukuManager
+            )
+            if (shizukuFailure != null) {
+                items += shizukuFailure
                 return@withContext VerificationReport(
                     packageName = settings.packageName,
-                    shizukuStatus = shizukuState,
+                    shizukuStatus = refreshedState,
                     items = items,
                     isLaunchFlow = true
                 )

@@ -229,27 +229,57 @@ private fun VerificationItemCard(
                 )
             }
 
-            val actionLabel = when (item.fixAction) {
+            val primaryActionLabel = when (item.fixAction) {
                 VerificationFixAction.INSTALL_OR_OPEN_SHIZUKU -> gfxString(R.string.verifier_action_install_shizuku)
+                VerificationFixAction.OPEN_SHIZUKU_APP -> gfxString(R.string.verifier_action_open_shizuku)
                 VerificationFixAction.REQUEST_SHIZUKU_PERMISSION -> gfxString(R.string.verifier_action_grant_shizuku)
                 VerificationFixAction.WIRELESS_DEBUGGING_HELP -> gfxString(R.string.verifier_action_wireless_help)
+                VerificationFixAction.RECHECK_SHIZUKU -> gfxString(R.string.verifier_action_recheck)
                 VerificationFixAction.OFFER_WM_SIZE_FALLBACK -> gfxString(R.string.verifier_action_wm_fallback)
                 VerificationFixAction.OPEN_TEXTURE_CONSENT -> gfxString(R.string.verifier_action_texture_consent)
+                VerificationFixAction.NONE_RETRY -> gfxString(R.string.verifier_action_retry)
+                VerificationFixAction.NONE -> null
+            }
+
+            val secondaryAction: Pair<String, VerificationFixAction>? = when (item.fixAction) {
+                VerificationFixAction.OPEN_SHIZUKU_APP ->
+                    gfxString(R.string.verifier_action_recheck) to VerificationFixAction.RECHECK_SHIZUKU
+                VerificationFixAction.RECHECK_SHIZUKU ->
+                    gfxString(R.string.verifier_action_open_shizuku) to VerificationFixAction.OPEN_SHIZUKU_APP
                 else -> null
             }
 
-            if (actionLabel != null) {
-                TextButton(
-                    onClick = { onFixAction(item.fixAction) },
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("verifier_fix_${item.fixAction.name.lowercase()}")
+            if (primaryActionLabel != null) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = actionLabel,
-                        color = GfxColors.AccentSky,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    TextButton(
+                        onClick = { onFixAction(item.fixAction) },
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("verifier_fix_${item.fixAction.name.lowercase()}")
+                    ) {
+                        Text(
+                            text = primaryActionLabel,
+                            color = GfxColors.AccentSky,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    if (secondaryAction != null) {
+                        TextButton(
+                            onClick = { onFixAction(secondaryAction.second) },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("verifier_fix_${secondaryAction.second.name.lowercase()}")
+                        ) {
+                            Text(
+                                text = secondaryAction.first,
+                                color = GfxColors.TextPrimary,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
                 }
             }
         }

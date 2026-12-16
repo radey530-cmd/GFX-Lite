@@ -368,17 +368,26 @@ class EditorViewModel @Inject constructor(
     fun restartGameViaShizuku(onResult: (Result<Unit>) -> Unit) {
         val pkg = _uiState.value.packageName
         if (pkg.isBlank()) return
-        if (shizukuManager.refreshStatus() != ShizukuStatus.READY) {
-            when (shizukuManager.refreshStatus()) {
-                ShizukuStatus.NOT_INSTALLED -> shizukuManager.openShizukuAppOrStore()
-                ShizukuStatus.NOT_RUNNING -> _uiState.update { it.copy(showWirelessGuide = true) }
-                ShizukuStatus.NO_PERMISSION -> shizukuManager.requestPermission()
-                ShizukuStatus.READY -> Unit
-            }
-            return
-        }
         viewModelScope.launch {
             _uiState.update { it.copy(isApplying = true) }
+            val ready = shizukuManager.awaitReady()
+            if (ready !is com.example.data.shizuku.ShizukuReadyResult.Connected) {
+                _uiState.update { it.copy(isApplying = false) }
+                when (ready) {
+                    com.example.data.shizuku.ShizukuReadyResult.NotInstalled,
+                    com.example.data.shizuku.ShizukuReadyResult.BinderNotReceived,
+                    com.example.data.shizuku.ShizukuReadyResult.PreV11Unsupported -> shizukuManager.openShizukuAppOrStore()
+                    com.example.data.shizuku.ShizukuReadyResult.PermissionMissing -> shizukuManager.requestPermission()
+                    else -> Unit
+                }
+                val item = com.example.domain.engine.ShizukuErrorMapper.toVerificationItem(
+                    featureKey = "shizuku",
+                    readyResult = ready,
+                    shizukuManager = shizukuManager
+                )
+                onResult(Result.failure(IllegalStateException(item?.reason ?: "Shizuku error")))
+                return@launch
+            }
             val res = settingsVerifier.forceStopAndRestartGame(pkg)
             _uiState.update { it.copy(isApplying = false) }
             onResult(res)
@@ -391,7 +400,8 @@ class EditorViewModel @Inject constructor(
 
     fun handleVerificationFixAction(action: VerificationFixAction) {
         when (action) {
-            VerificationFixAction.INSTALL_OR_OPEN_SHIZUKU -> shizukuManager.openShizukuAppOrStore()
+            VerificationFixAction.INSTALL_OR_OPEN_SHIZUKU,
+            VerificationFixAction.OPEN_SHIZUKU_APP -> shizukuManager.openShizukuAppOrStore()
             VerificationFixAction.REQUEST_SHIZUKU_PERMISSION -> shizukuManager.requestPermission()
             VerificationFixAction.WIRELESS_DEBUGGING_HELP -> _uiState.update {
                 it.copy(showWirelessGuide = true)
@@ -406,11 +416,15 @@ class EditorViewModel @Inject constructor(
                     pendingConsentAction = PendingTextureConsentAction.SAVE_AND_APPLY
                 )
             }
+            VerificationFixAction.RECHECK_SHIZUKU,
             VerificationFixAction.NONE_RETRY -> {
-                if (_uiState.value.lastVerificationTab == EditorTab.TEXTURE) {
-                    saveAndApplyTexture()
-                } else {
-                    saveAndApplyLightMode()
+                viewModelScope.launch {
+                    shizukuManager.recheckAndBind()
+                    if (_uiState.value.lastVerificationTab == EditorTab.TEXTURE) {
+                        saveAndApplyTexture()
+                    } else {
+                        saveAndApplyLightMode()
+                    }
                 }
             }
             else -> Unit

@@ -12,6 +12,7 @@ import com.example.ui.home.HomeScreen
 import com.example.ui.info.AboutAndBackupScreen
 import com.example.ui.info.CapabilityReportScreen
 import com.example.ui.info.PermissionsCenterScreen
+import com.example.ui.info.ShizukuDiagnosticsScreen
 
 @Composable
 fun GfxNavHost(
@@ -33,7 +34,8 @@ fun GfxNavHost(
                 onOpenEditor = { pkg -> navController.navigate(EditorRoute(pkg)) },
                 onOpenPermissions = { navController.navigate(PermissionsRoute) },
                 onOpenCapabilities = { navController.navigate(CapabilityReportRoute) },
-                onOpenAbout = { navController.navigate(AboutRoute) }
+                onOpenAbout = { navController.navigate(AboutRoute) },
+                onOpenShizukuDiagnostics = { navController.navigate(ShizukuDiagnosticsRoute) }
             )
         }
 
@@ -48,7 +50,8 @@ fun GfxNavHost(
 
         composable<PermissionsRoute> {
             PermissionsCenterScreen(
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackStack() },
+                onOpenShizukuDiagnostics = { navController.navigate(ShizukuDiagnosticsRoute) }
             )
         }
 
@@ -60,6 +63,12 @@ fun GfxNavHost(
 
         composable<AboutRoute> {
             AboutAndBackupScreen(
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable<ShizukuDiagnosticsRoute> {
+            ShizukuDiagnosticsScreen(
                 onBack = { navController.popBackStack() }
             )
         }

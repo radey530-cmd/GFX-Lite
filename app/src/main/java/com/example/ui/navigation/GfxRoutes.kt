@@ -16,3 +16,6 @@ data object CapabilityReportRoute
 
 @Serializable
 data object AboutRoute
+
+@Serializable
+data object ShizukuDiagnosticsRoute

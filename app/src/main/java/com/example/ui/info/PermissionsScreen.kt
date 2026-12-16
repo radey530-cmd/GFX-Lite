@@ -9,6 +9,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -57,6 +59,7 @@ import com.example.ui.theme.gfxString
 @Composable
 fun PermissionsCenterScreen(
     onBack: () -> Unit,
+    onOpenShizukuDiagnostics: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: PermissionsViewModel = hiltViewModel()
 ) {
@@ -174,6 +177,7 @@ fun PermissionsCenterScreen(
                             badge = shizukuBadge,
                             actionLabel = shizukuAction,
                             onAction = viewModel::handleShizukuAction,
+                            onLongClick = onOpenShizukuDiagnostics,
                             testTag = "perm_card_shizuku"
                         )
                     }
@@ -284,6 +288,7 @@ fun PermissionsCenterScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PermissionItemCard(
     title: String,
@@ -291,7 +296,8 @@ private fun PermissionItemCard(
     badge: PermissionStateBadge,
     actionLabel: String?,
     onAction: () -> Unit,
-    testTag: String
+    testTag: String,
+    onLongClick: (() -> Unit)? = null
 ) {
     val (badgeText, badgeColor) = when (badge) {
         PermissionStateBadge.GRANTED -> gfxString(R.string.perm_status_granted) to GfxColors.StatusVerified
@@ -299,13 +305,22 @@ private fun PermissionItemCard(
         PermissionStateBadge.NOT_REQUIRED -> gfxString(R.string.perm_status_not_required) to GfxColors.TextSecondary
     }
 
+    val cardModifier = if (onLongClick != null) {
+        Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = {}, onLongClick = onLongClick)
+            .testTag(testTag)
+    } else {
+        Modifier
+            .fillMaxWidth()
+            .testTag(testTag)
+    }
+
     Surface(
         shape = RoundedCornerShape(GfxRadii.Card),
         color = GfxColors.SurfacePrimary,
         border = BorderStroke(1.dp, GfxColors.BorderSubtle),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag(testTag)
+        modifier = cardModifier
     ) {
         Column(
             modifier = Modifier.padding(14.dp),

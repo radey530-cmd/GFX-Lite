@@ -121,6 +121,11 @@ class HomeViewModel @Inject constructor(
         runPerformanceBenchmark(recalibrate = false)
     }
 
+    override fun onCleared() {
+        shizukuManager.unregisterListeners()
+        super.onCleared()
+    }
+
     fun onScreenVisibleChanged(visible: Boolean) {
         if (visible) {
             shizukuManager.refreshStatus()
@@ -310,6 +315,12 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    fun recheckShizuku() {
+        viewModelScope.launch {
+            shizukuManager.recheckAndBind()
+        }
+    }
+
     fun triggerLaunchFlow(onLaunchResult: (Result<Unit>) -> Unit) {
         val game = _uiState.value.selectedGame ?: run {
             onLaunchResult(Result.failure(IllegalStateException("No game selected")))
@@ -407,7 +418,8 @@ class HomeViewModel @Inject constructor(
 
     fun handleVerificationFixAction(action: VerificationFixAction) {
         when (action) {
-            VerificationFixAction.INSTALL_OR_OPEN_SHIZUKU -> shizukuManager.openShizukuAppOrStore()
+            VerificationFixAction.INSTALL_OR_OPEN_SHIZUKU,
+            VerificationFixAction.OPEN_SHIZUKU_APP -> shizukuManager.openShizukuAppOrStore()
             VerificationFixAction.REQUEST_SHIZUKU_PERMISSION -> shizukuManager.requestPermission()
             VerificationFixAction.WIRELESS_DEBUGGING_HELP -> _uiState.update {
                 it.copy(showWirelessGuide = true)
@@ -418,9 +430,11 @@ class HomeViewModel @Inject constructor(
             VerificationFixAction.OPEN_TEXTURE_CONSENT -> _uiState.update {
                 it.copy(verificationReport = null, showTextureConsentDialog = true)
             }
+            VerificationFixAction.RECHECK_SHIZUKU,
             VerificationFixAction.NONE_RETRY -> {
                 val game = _uiState.value.selectedGame ?: return
                 viewModelScope.launch {
+                    shizukuManager.recheckAndBind()
                     val report = settingsVerifier.prepareAndVerifyForLaunch(game.settings)
                     _uiState.update { it.copy(verificationReport = report) }
                 }

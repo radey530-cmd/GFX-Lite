@@ -25,6 +25,7 @@
 }
 -keep class com.example.shizuku.IGfxShellService { *; }
 -keep class com.example.shizuku.IGfxShellService$* { *; }
+-keepclassmembers class com.example.shizuku.IGfxShellService$Stub { *; }
 
 # Keep Hilt & ViewModels
 -keep class * extends androidx.lifecycle.ViewModel {

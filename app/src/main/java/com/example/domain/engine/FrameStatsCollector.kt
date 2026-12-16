@@ -3,7 +3,7 @@ package com.example.domain.engine
 import android.content.Context
 import com.example.R
 import com.example.data.shizuku.ShizukuManager
-import com.example.data.shizuku.ShizukuStatus
+import com.example.data.shizuku.ShizukuReadyResult
 import com.example.domain.model.FpsMetricsReport
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -24,7 +24,7 @@ class FrameStatsCollector @Inject constructor(
             )
         }
 
-        if (shizukuManager.refreshStatus() != ShizukuStatus.READY) {
+        if (shizukuManager.awaitReady() !is ShizukuReadyResult.Connected) {
             return@withContext FpsMetricsReport(
                 isMeasurable = false,
                 unmeasurableReason = context.getString(R.string.report_unmeasurable_no_shizuku)

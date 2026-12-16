@@ -8,7 +8,6 @@ import android.graphics.Color
 import android.os.Build
 import com.example.R
 import com.example.data.shizuku.ShizukuManager
-import com.example.data.shizuku.ShizukuStatus
 import com.example.data.texture.TextureBackupEntry
 import com.example.data.texture.TextureBackupManifest
 import com.example.data.texture.TextureBackupStore
@@ -47,7 +46,7 @@ class ShizukuTextureEngine @Inject constructor(
             )
         }
 
-        val shizukuItem = checkShizukuReadyItem()
+        val shizukuItem = awaitShizukuReadyItem()
         if (shizukuItem != null) return@withContext shizukuItem
 
         if (!settings.textureEnabled || settings.textureLevel <= 0) {
@@ -192,6 +191,7 @@ class ShizukuTextureEngine @Inject constructor(
                 featureKey = "texture",
                 status = VerificationStatus.FAILED,
                 reason = context.getString(R.string.texture_write_failed, failedCount, decodableCount),
+                detail = shizukuManager.liveState.value.lastException,
                 fixAction = VerificationFixAction.NONE_RETRY
             )
         }
@@ -208,7 +208,7 @@ class ShizukuTextureEngine @Inject constructor(
                 )
             }
 
-            val shizukuItem = checkShizukuReadyItem()
+            val shizukuItem = awaitShizukuReadyItem()
             if (shizukuItem != null) return@withContext shizukuItem
 
             var restoredVerified = 0
@@ -264,28 +264,12 @@ class ShizukuTextureEngine @Inject constructor(
             }
         }
 
-    private fun checkShizukuReadyItem(): VerificationItem? {
-        return when (shizukuManager.refreshStatus()) {
-            ShizukuStatus.NOT_INSTALLED -> VerificationItem(
-                featureKey = "texture",
-                status = VerificationStatus.FAILED,
-                reason = context.getString(R.string.shizuku_not_installed),
-                fixAction = VerificationFixAction.INSTALL_OR_OPEN_SHIZUKU
-            )
-            ShizukuStatus.NOT_RUNNING -> VerificationItem(
-                featureKey = "texture",
-                status = VerificationStatus.FAILED,
-                reason = context.getString(R.string.shizuku_not_running),
-                fixAction = VerificationFixAction.WIRELESS_DEBUGGING_HELP
-            )
-            ShizukuStatus.NO_PERMISSION -> VerificationItem(
-                featureKey = "texture",
-                status = VerificationStatus.FAILED,
-                reason = context.getString(R.string.shizuku_no_permission),
-                fixAction = VerificationFixAction.REQUEST_SHIZUKU_PERMISSION
-            )
-            ShizukuStatus.READY -> null
-        }
+    private suspend fun awaitShizukuReadyItem(): VerificationItem? {
+        return ShizukuErrorMapper.toVerificationItem(
+            featureKey = "texture",
+            readyResult = shizukuManager.awaitReady(),
+            shizukuManager = shizukuManager
+        )
     }
 
     private fun isDecodableBitmap(bytes: ByteArray): Boolean {

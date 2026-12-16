@@ -112,8 +112,13 @@
 
     <!-- Shizuku & Consent & Errors -->
     <string name="shizuku_not_installed">Shizuku not installed</string>
-    <string name="shizuku_not_running">Shizuku service not running</string>
+    <string name="shizuku_not_running">Shizuku not responding</string>
+    <string name="shizuku_binder_not_received">Shizuku is not responding. Restart Shizuku, then tap Re-check</string>
     <string name="shizuku_no_permission">Shizuku permission required</string>
+    <string name="shizuku_permission_missing_error">Shizuku permission is missing for this app. Tap Grant Permission to continue.</string>
+    <string name="shizuku_pre_v11_error">Installed Shizuku version is older than v11 and cannot grant runtime permissions.</string>
+    <string name="shizuku_userservice_bind_failed">UserService bind failed: %1$s</string>
+    <string name="shizuku_command_failed">Command failed: %1$s</string>
     <string name="shizuku_ready">Shizuku ready</string>
     <string name="consent_texture_warning">Modifying game files may violate Terms of Service and risk account action. Use at your own responsibility.</string>
     <string name="about_playtime_limitation">Cumulative play time is tracked only from this app\'s own UsageEvents session log starting at first run and does not import prior historical time.</string>
@@ -126,10 +131,26 @@
     <string name="verifier_action_open_shizuku">Open Shizuku</string>
     <string name="verifier_action_install_shizuku">Install Shizuku</string>
     <string name="verifier_action_grant_shizuku">Grant Permission</string>
+    <string name="verifier_action_recheck">Re-check</string>
+    <string name="verifier_action_retry">Retry</string>
     <string name="verifier_action_wireless_help">Wireless Debugging Guide</string>
     <string name="verifier_action_wm_fallback">Try wm size Fallback</string>
     <string name="verifier_action_launch_anyway">Launch Game Anyway</string>
     <string name="verifier_action_close">Close</string>
+    <string name="shizuku_diag_title">Shizuku Diagnostics</string>
+    <string name="shizuku_diag_live_section">Live State</string>
+    <string name="shizuku_diag_ping_binder">pingBinder</string>
+    <string name="shizuku_diag_pre_v11">isPreV11</string>
+    <string name="shizuku_diag_version">Shizuku version</string>
+    <string name="shizuku_diag_server_uid">Server UID</string>
+    <string name="shizuku_diag_permission">Permission state</string>
+    <string name="shizuku_diag_userservice">UserService connected</string>
+    <string name="shizuku_diag_last_error">Last exception</string>
+    <string name="shizuku_diag_none">None</string>
+    <string name="shizuku_diag_id_section">UserService id Check</string>
+    <string name="shizuku_diag_run_id">Run id</string>
+    <string name="shizuku_diag_recheck_bind">Re-check &amp; Bind</string>
+    <string name="shizuku_diag_not_run">Not executed yet</string>
     <string name="shizuku_wireless_title">Start Shizuku via Wireless Debugging</string>
     <string name="shizuku_wireless_steps">1. Enable Developer Options in device Settings.\n2. Enable Wireless debugging.\n3. Open Shizuku, tap Pairing, and enter the pairing code.\n4. Tap Start in Shizuku, then return here.</string>
     <string name="wm_warning_title">Warning: Device-Wide Display Resize</string>

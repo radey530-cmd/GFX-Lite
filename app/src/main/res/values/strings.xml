@@ -112,8 +112,13 @@
 
     <!-- Shizuku & Consent & Errors -->
     <string name="shizuku_not_installed">Shizuku غير مثبت</string>
-    <string name="shizuku_not_running">خدمة Shizuku غير نشطة</string>
+    <string name="shizuku_not_running">خدمة Shizuku لا تستجيب</string>
+    <string name="shizuku_binder_not_received">Shizuku لا يستجيب. أعد تشغيل Shizuku ثم اضغط إعادة الفحص</string>
     <string name="shizuku_no_permission">مطلوب إذن Shizuku</string>
+    <string name="shizuku_permission_missing_error">إذن Shizuku غير ممنوح لهذا التطبيق. اضغط «منح الإذن» للمتابعة.</string>
+    <string name="shizuku_pre_v11_error">إصدار Shizuku المثبت قديم (أقل من v11) ولا يدعم الأذونات البرمجية.</string>
+    <string name="shizuku_userservice_bind_failed">فشل ربط خدمة UserService: %1$s</string>
+    <string name="shizuku_command_failed">فشل تنفيذ الأمر: %1$s</string>
     <string name="shizuku_ready">Shizuku جاهز</string>
     <string name="consent_texture_warning">تعديل ملفات اللعبة قد يخالف شروط الخدمة وقد يعرّض حسابك لإجراءات. استخدمه على مسؤوليتك.</string>
     <string name="about_playtime_limitation">يُحتسب وقت اللعب التراكمي فقط من سجل الجلسات الخاص بالتطبيق (UsageEvents) ابتداءً من أول تشغيل، ولا يستورد الوقت التاريخي السابق.</string>
@@ -126,10 +131,26 @@
     <string name="verifier_action_open_shizuku">فتح Shizuku</string>
     <string name="verifier_action_install_shizuku">تثبيت Shizuku</string>
     <string name="verifier_action_grant_shizuku">منح الإذن</string>
+    <string name="verifier_action_recheck">إعادة الفحص</string>
+    <string name="verifier_action_retry">إعادة المحاولة</string>
     <string name="verifier_action_wireless_help">تعليمات التصحيح اللاسلكي</string>
     <string name="verifier_action_wm_fallback">تجربة wm size البديل</string>
     <string name="verifier_action_launch_anyway">تشغيل اللعبة على أي حال</string>
     <string name="verifier_action_close">إغلاق</string>
+    <string name="shizuku_diag_title">تشخيص Shizuku</string>
+    <string name="shizuku_diag_live_section">القيم الحية</string>
+    <string name="shizuku_diag_ping_binder">pingBinder</string>
+    <string name="shizuku_diag_pre_v11">isPreV11</string>
+    <string name="shizuku_diag_version">إصدار Shizuku</string>
+    <string name="shizuku_diag_server_uid">Server UID</string>
+    <string name="shizuku_diag_permission">حالة الإذن</string>
+    <string name="shizuku_diag_userservice">UserService متصل</string>
+    <string name="shizuku_diag_last_error">آخر استثناء</string>
+    <string name="shizuku_diag_none">لا يوجد</string>
+    <string name="shizuku_diag_id_section">اختبار الأمر id عبر UserService</string>
+    <string name="shizuku_diag_run_id">تشغيل id</string>
+    <string name="shizuku_diag_recheck_bind">إعادة الفحص والربط</string>
+    <string name="shizuku_diag_not_run">لم يتم التشغيل بعد</string>
     <string name="shizuku_wireless_title">تشغيل Shizuku بالتصحيح اللاسلكي</string>
     <string name="shizuku_wireless_steps">1. فعّل خيارات المطور من إعدادات الجهاز.\n2. فعّل «التصحيح اللاسلكي» (Wireless debugging).\n3. افتح تطبيق Shizuku واضغط «إقران» (Pairing) ثم أدخل رمز الإقران.\n4. بعد الإقران اضغط «بدء» (Start) ثم ارجع هنا.</string>
     <string name="wm_warning_title">تحذير: تغيير دقة الشاشة بالكامل</string>

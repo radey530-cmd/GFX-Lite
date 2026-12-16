@@ -14,16 +14,20 @@ import com.example.shizuku.GfxShellUserService
 import com.example.shizuku.IGfxShellService
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import rikka.shizuku.Shizuku
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -33,6 +37,33 @@ enum class ShizukuStatus {
     NO_PERMISSION,
     READY
 }
+
+data class ShizukuLiveState(
+    val installed: Boolean = false,
+    val binderAlive: Boolean = false,
+    val preV11: Boolean = false,
+    val permissionGranted: Boolean = false,
+    val userServiceConnected: Boolean = false,
+    val shizukuVersion: Int? = null,
+    val serverUid: Int? = null,
+    val lastException: String? = null,
+    val status: ShizukuStatus = ShizukuStatus.NOT_INSTALLED
+)
+
+sealed class ShizukuReadyResult {
+    data class Connected(val service: IGfxShellService) : ShizukuReadyResult()
+    data object NotInstalled : ShizukuReadyResult()
+    data object BinderNotReceived : ShizukuReadyResult()
+    data object PreV11Unsupported : ShizukuReadyResult()
+    data object PermissionMissing : ShizukuReadyResult()
+    data class BindFailed(val reason: String) : ShizukuReadyResult()
+}
+
+class ShizukuNotInstalledException : IllegalStateException("Shizuku package is not installed")
+class ShizukuBinderNotReceivedException : IllegalStateException("Shizuku binder not received (pingBinder=false)")
+class ShizukuPreV11Exception : IllegalStateException("Shizuku version is older than v11")
+class ShizukuPermissionMissingException : SecurityException("Shizuku permission not granted")
+class ShizukuBindFailedException(message: String) : RemoteException(message)
 
 data class ShellExecResult(
     val exitCode: Int,
@@ -49,21 +80,42 @@ class ShizukuManager @Inject constructor(
     companion object {
         const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
         const val REQUEST_CODE_SHIZUKU = 4102
+        const val DEFAULT_AWAIT_TIMEOUT_MS = 5_000L
     }
 
-    private val _status = MutableStateFlow(computeCurrentStatus())
-    val status: StateFlow<ShizukuStatus> = _status.asStateFlow()
+    fun formatString(resId: Int, vararg args: Any): String {
+        return if (args.isEmpty()) {
+            context.getString(resId)
+        } else {
+            context.getString(resId, *args)
+        }
+    }
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val bindMutex = Mutex()
+    private val pendingLock = Any()
+    private val listenersRegistered = AtomicBoolean(false)
+
+    @Volatile
     private var service: IGfxShellService? = null
+
+    @Volatile
+    private var lastExceptionMessage: String? = null
+
     private var pendingBindDeferred: CompletableDeferred<IGfxShellService?>? = null
+
+    private val _liveState = MutableStateFlow(ShizukuLiveState())
+    val liveState: StateFlow<ShizukuLiveState> = _liveState.asStateFlow()
+
+    private val _status = MutableStateFlow(ShizukuStatus.NOT_INSTALLED)
+    val status: StateFlow<ShizukuStatus> = _status.asStateFlow()
 
     private val userServiceArgs by lazy {
         Shizuku.UserServiceArgs(
             ComponentName(context.packageName, GfxShellUserService::class.java.name)
         )
             .daemon(false)
-            .processNameSuffix("gfx_shell")
+            .processNameSuffix("shell")
             .debuggable(BuildConfig.DEBUG)
             .version(BuildConfig.VERSION_CODE)
     }
@@ -73,66 +125,184 @@ class ShizukuManager @Inject constructor(
             val resolved = if (binder != null && binder.pingBinder()) {
                 IGfxShellService.Stub.asInterface(binder)
             } else {
+                lastExceptionMessage = "onServiceConnected received null or dead binder"
                 null
             }
             service = resolved
-            pendingBindDeferred?.complete(resolved)
-            pendingBindDeferred = null
+            if (resolved != null) {
+                lastExceptionMessage = null
+            }
+            completePendingBind(resolved)
+            publishLiveState()
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
             service = null
-            pendingBindDeferred?.complete(null)
-            pendingBindDeferred = null
-            refreshStatus()
+            lastExceptionMessage = "UserService disconnected (${name?.shortClassName ?: "shell"})"
+            completePendingBind(null)
+            val snapshot = publishLiveState()
+            if (snapshot.binderAlive && !snapshot.preV11 && snapshot.permissionGranted) {
+                scope.launch {
+                    awaitReady(DEFAULT_AWAIT_TIMEOUT_MS)
+                }
+            }
         }
     }
 
     private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
-        refreshStatus()
+        lastExceptionMessage = null
+        val snapshot = publishLiveState()
+        if (snapshot.binderAlive && !snapshot.preV11 && snapshot.permissionGranted && !snapshot.userServiceConnected) {
+            scope.launch {
+                awaitReady(DEFAULT_AWAIT_TIMEOUT_MS)
+            }
+        }
     }
 
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
         service = null
-        pendingBindDeferred?.complete(null)
-        pendingBindDeferred = null
-        refreshStatus()
+        lastExceptionMessage = "Shizuku binder died (onBinderDead)"
+        completePendingBind(null)
+        publishLiveState()
     }
 
     private val permissionResultListener =
         Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
             if (requestCode == REQUEST_CODE_SHIZUKU) {
                 if (grantResult == PackageManager.PERMISSION_GRANTED) {
-                    refreshStatus()
+                    lastExceptionMessage = null
+                    val snapshot = publishLiveState()
+                    if (snapshot.binderAlive && !snapshot.preV11 && snapshot.permissionGranted) {
+                        scope.launch {
+                            awaitReady(DEFAULT_AWAIT_TIMEOUT_MS)
+                        }
+                    }
                 } else {
-                    _status.value = computeCurrentStatus()
+                    lastExceptionMessage = "Shizuku permission denied (result=$grantResult)"
+                    publishLiveState()
                 }
             }
         }
 
     init {
-        runCatching {
-            Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
-            Shizuku.addBinderDeadListener(binderDeadListener)
-            Shizuku.addRequestPermissionResultListener(permissionResultListener)
+        registerListeners()
+        publishLiveState()
+    }
+
+    fun registerListeners() {
+        if (listenersRegistered.compareAndSet(false, true)) {
+            runCatching {
+                Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
+                Shizuku.addBinderDeadListener(binderDeadListener)
+                Shizuku.addRequestPermissionResultListener(permissionResultListener)
+            }.onFailure { err ->
+                listenersRegistered.set(false)
+                recordException("registerListeners", err)
+            }
+        }
+    }
+
+    fun unregisterListeners() {
+        if (listenersRegistered.compareAndSet(true, false)) {
+            runCatching {
+                Shizuku.removeBinderReceivedListener(binderReceivedListener)
+                Shizuku.removeBinderDeadListener(binderDeadListener)
+                Shizuku.removeRequestPermissionResultListener(permissionResultListener)
+            }
         }
     }
 
     fun refreshStatus(): ShizukuStatus {
-        val current = computeCurrentStatus()
-        _status.value = current
-        return current
+        registerListeners()
+        val snapshot = publishLiveState()
+        if (snapshot.binderAlive && !snapshot.preV11 && snapshot.permissionGranted && !snapshot.userServiceConnected) {
+            scope.launch {
+                awaitReady(DEFAULT_AWAIT_TIMEOUT_MS)
+            }
+        }
+        return snapshot.status
     }
 
-    private fun computeCurrentStatus(): ShizukuStatus {
-        if (!isShizukuInstalled()) return ShizukuStatus.NOT_INSTALLED
-        val alive = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
-        if (!alive) return ShizukuStatus.NOT_RUNNING
-        val granted = runCatching {
-            !Shizuku.isPreV11() &&
+    suspend fun recheckAndBind(): ShizukuReadyResult {
+        registerListeners()
+        return awaitReady(DEFAULT_AWAIT_TIMEOUT_MS)
+    }
+
+    private fun publishLiveState(): ShizukuLiveState {
+        val binderAlive = try {
+            Shizuku.pingBinder()
+        } catch (t: Throwable) {
+            recordException("pingBinder", t)
+            false
+        }
+
+        val installed = binderAlive || isShizukuInstalled()
+
+        val preV11 = if (binderAlive) {
+            try {
+                Shizuku.isPreV11()
+            } catch (t: Throwable) {
+                recordException("isPreV11", t)
+                false
+            }
+        } else {
+            false
+        }
+
+        val permissionGranted = if (binderAlive && !preV11) {
+            try {
                 Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-        }.getOrDefault(false)
-        return if (granted) ShizukuStatus.READY else ShizukuStatus.NO_PERMISSION
+            } catch (t: Throwable) {
+                recordException("checkSelfPermission", t)
+                false
+            }
+        } else {
+            false
+        }
+
+        val version = if (binderAlive) {
+            runCatching { Shizuku.getVersion() }.getOrNull()
+        } else {
+            null
+        }
+
+        val uid = if (binderAlive) {
+            runCatching { Shizuku.getUid() }.getOrNull()
+        } else {
+            null
+        }
+
+        val currentService = service
+        val serviceConnected = binderAlive &&
+            permissionGranted &&
+            currentService != null &&
+            runCatching { currentService.asBinder().pingBinder() }.getOrDefault(false)
+
+        if (!serviceConnected && currentService != null && (!binderAlive || !permissionGranted)) {
+            service = null
+        }
+
+        val derivedStatus = when {
+            !installed -> ShizukuStatus.NOT_INSTALLED
+            !binderAlive -> ShizukuStatus.NOT_RUNNING
+            preV11 || !permissionGranted -> ShizukuStatus.NO_PERMISSION
+            else -> ShizukuStatus.READY
+        }
+
+        val snapshot = ShizukuLiveState(
+            installed = installed,
+            binderAlive = binderAlive,
+            preV11 = preV11,
+            permissionGranted = permissionGranted,
+            userServiceConnected = serviceConnected,
+            shizukuVersion = version,
+            serverUid = uid,
+            lastException = lastExceptionMessage,
+            status = derivedStatus
+        )
+        _liveState.value = snapshot
+        _status.value = derivedStatus
+        return snapshot
     }
 
     fun isShizukuInstalled(): Boolean {
@@ -152,10 +322,14 @@ class ShizukuManager @Inject constructor(
 
     fun requestPermission(): Result<Unit> {
         return runCatching {
-            val statusNow = refreshStatus()
-            if (statusNow == ShizukuStatus.NO_PERMISSION) {
+            registerListeners()
+            val snapshot = publishLiveState()
+            if (snapshot.binderAlive && !snapshot.preV11 && !snapshot.permissionGranted) {
                 Shizuku.requestPermission(REQUEST_CODE_SHIZUKU)
             }
+        }.onFailure { err ->
+            recordException("requestPermission", err)
+            publishLiveState()
         }
     }
 
@@ -177,54 +351,105 @@ class ShizukuManager @Inject constructor(
         }
     }
 
-    suspend fun getServiceOrNull(): IGfxShellService? = withContext(Dispatchers.IO) {
-        if (refreshStatus() != ShizukuStatus.READY) return@withContext null
+    suspend fun awaitReady(timeoutMs: Long = DEFAULT_AWAIT_TIMEOUT_MS): ShizukuReadyResult =
+        withContext(Dispatchers.IO) {
+            registerListeners()
+            val initial = publishLiveState()
+            when {
+                !initial.installed -> return@withContext ShizukuReadyResult.NotInstalled
+                !initial.binderAlive -> return@withContext ShizukuReadyResult.BinderNotReceived
+                initial.preV11 -> return@withContext ShizukuReadyResult.PreV11Unsupported
+                !initial.permissionGranted -> return@withContext ShizukuReadyResult.PermissionMissing
+            }
 
-        val existing = service
-        if (existing != null && existing.asBinder().pingBinder()) {
-            return@withContext existing
+            val existing = service
+            if (existing != null && runCatching { existing.asBinder().pingBinder() }.getOrDefault(false)) {
+                publishLiveState()
+                return@withContext ShizukuReadyResult.Connected(existing)
+            }
+
+            bindMutex.withLock {
+                val latest = publishLiveState()
+                when {
+                    !latest.installed -> return@withLock ShizukuReadyResult.NotInstalled
+                    !latest.binderAlive -> return@withLock ShizukuReadyResult.BinderNotReceived
+                    latest.preV11 -> return@withLock ShizukuReadyResult.PreV11Unsupported
+                    !latest.permissionGranted -> return@withLock ShizukuReadyResult.PermissionMissing
+                }
+
+                val recheck = service
+                if (recheck != null && runCatching { recheck.asBinder().pingBinder() }.getOrDefault(false)) {
+                    publishLiveState()
+                    return@withLock ShizukuReadyResult.Connected(recheck)
+                }
+
+                val deferred = CompletableDeferred<IGfxShellService?>()
+                synchronized(pendingLock) {
+                    pendingBindDeferred?.cancel()
+                    pendingBindDeferred = deferred
+                }
+
+                try {
+                    Shizuku.bindUserService(userServiceArgs, serviceConnection)
+                } catch (e: SecurityException) {
+                    clearPendingBind(deferred)
+                    recordException("bindUserService", e)
+                    val after = publishLiveState()
+                    return@withLock if (!after.permissionGranted) {
+                        ShizukuReadyResult.PermissionMissing
+                    } else {
+                        ShizukuReadyResult.BindFailed(lastExceptionMessage ?: "SecurityException")
+                    }
+                } catch (t: Throwable) {
+                    clearPendingBind(deferred)
+                    recordException("bindUserService", t)
+                    publishLiveState()
+                    return@withLock ShizukuReadyResult.BindFailed(
+                        lastExceptionMessage ?: t.javaClass.simpleName
+                    )
+                }
+
+                val bound = withTimeoutOrNull(timeoutMs) {
+                    deferred.await()
+                }
+                clearPendingBind(deferred)
+
+                if (bound != null && runCatching { bound.asBinder().pingBinder() }.getOrDefault(false)) {
+                    lastExceptionMessage = null
+                    publishLiveState()
+                    return@withLock ShizukuReadyResult.Connected(bound)
+                }
+
+                val postState = publishLiveState()
+                when {
+                    !postState.installed -> ShizukuReadyResult.NotInstalled
+                    !postState.binderAlive -> ShizukuReadyResult.BinderNotReceived
+                    postState.preV11 -> ShizukuReadyResult.PreV11Unsupported
+                    !postState.permissionGranted -> ShizukuReadyResult.PermissionMissing
+                    else -> {
+                        val reason = lastExceptionMessage
+                            ?: "Timed out after ${timeoutMs}ms waiting for UserService"
+                        lastExceptionMessage = reason
+                        publishLiveState()
+                        ShizukuReadyResult.BindFailed(reason)
+                    }
+                }
+            }
         }
 
-        bindMutex.withLock {
-            val recheck = service
-            if (recheck != null && recheck.asBinder().pingBinder()) {
-                return@withLock recheck
-            }
-
-            val deferred = CompletableDeferred<IGfxShellService?>()
-            pendingBindDeferred = deferred
-            try {
-                Shizuku.bindUserService(userServiceArgs, serviceConnection)
-            } catch (e: SecurityException) {
-                pendingBindDeferred = null
-                refreshStatus()
-                return@withLock null
-            } catch (t: Throwable) {
-                pendingBindDeferred = null
-                return@withLock null
-            }
-
-            withTimeoutOrNull(4_000L) {
-                deferred.await()
-            } ?: run {
-                pendingBindDeferred = null
-                null
-            }
-        }
+    suspend fun getServiceOrNull(): IGfxShellService? {
+        return (awaitReady() as? ShizukuReadyResult.Connected)?.service
     }
 
     suspend fun execShell(command: String): Result<ShellExecResult> = withContext(Dispatchers.IO) {
-        val currentStatus = refreshStatus()
-        if (currentStatus != ShizukuStatus.READY) {
-            return@withContext Result.failure(
-                IllegalStateException("Shizuku status is $currentStatus")
-            )
+        val bound = when (val ready = awaitReady()) {
+            is ShizukuReadyResult.Connected -> ready.service
+            ShizukuReadyResult.NotInstalled -> return@withContext Result.failure(ShizukuNotInstalledException())
+            ShizukuReadyResult.BinderNotReceived -> return@withContext Result.failure(ShizukuBinderNotReceivedException())
+            ShizukuReadyResult.PreV11Unsupported -> return@withContext Result.failure(ShizukuPreV11Exception())
+            ShizukuReadyResult.PermissionMissing -> return@withContext Result.failure(ShizukuPermissionMissingException())
+            is ShizukuReadyResult.BindFailed -> return@withContext Result.failure(ShizukuBindFailedException(ready.reason))
         }
-
-        val bound = getServiceOrNull()
-            ?: return@withContext Result.failure(
-                RemoteException("Unable to bind Shizuku UserService")
-            )
 
         try {
             val bundle = bound.execCommand(command)
@@ -233,27 +458,39 @@ class ShizukuManager @Inject constructor(
             val stderr = bundle.getString(GfxShellUserService.KEY_STDERR, "")
             Result.success(ShellExecResult(exitCode = exitCode, stdout = stdout, stderr = stderr))
         } catch (e: RemoteException) {
-            // Binder died mid-call: clear cached service and retry once
+            recordException("execCommand", e)
             service = null
-            val rebound = getServiceOrNull()
-            if (rebound != null) {
-                runCatching {
-                    val bundle = rebound.execCommand(command)
+            publishLiveState()
+            when (val rebound = awaitReady()) {
+                is ShizukuReadyResult.Connected -> runCatching {
+                    val bundle = rebound.service.execCommand(command)
                     ShellExecResult(
                         exitCode = bundle.getInt(GfxShellUserService.KEY_EXIT_CODE, -1),
                         stdout = bundle.getString(GfxShellUserService.KEY_STDOUT, ""),
                         stderr = bundle.getString(GfxShellUserService.KEY_STDERR, "")
                     )
+                }.onFailure { err ->
+                    recordException("execCommandRetry", err)
+                    publishLiveState()
                 }
-            } else {
-                refreshStatus()
-                Result.failure(e)
+                ShizukuReadyResult.NotInstalled -> Result.failure(ShizukuNotInstalledException())
+                ShizukuReadyResult.BinderNotReceived -> Result.failure(ShizukuBinderNotReceivedException())
+                ShizukuReadyResult.PreV11Unsupported -> Result.failure(ShizukuPreV11Exception())
+                ShizukuReadyResult.PermissionMissing -> Result.failure(ShizukuPermissionMissingException())
+                is ShizukuReadyResult.BindFailed -> Result.failure(ShizukuBindFailedException(rebound.reason))
             }
         } catch (e: SecurityException) {
-            refreshStatus()
+            recordException("execCommand", e)
+            publishLiveState()
             Result.failure(e)
         } catch (e: IOException) {
+            recordException("execCommand", e)
+            publishLiveState()
             Result.failure(e)
+        } catch (t: Throwable) {
+            recordException("execCommand", t)
+            publishLiveState()
+            Result.failure(t)
         }
     }
 
@@ -262,9 +499,10 @@ class ShizukuManager @Inject constructor(
         runCatching {
             bound.readFileText(path)
         }.onFailure {
+            recordException("readFileText", it)
             if (it is RemoteException) {
                 service = null
-                refreshStatus()
+                publishLiveState()
             }
         }.getOrNull()
     }
@@ -275,9 +513,10 @@ class ShizukuManager @Inject constructor(
             val bundle = bound.listFilesRecursive(directory)
             bundle.getStringArrayList(GfxShellUserService.KEY_PATHS)?.toList().orEmpty()
         }.onFailure {
+            recordException("listFilesRecursive", it)
             if (it is RemoteException) {
                 service = null
-                refreshStatus()
+                publishLiveState()
             }
         }.getOrDefault(emptyList())
     }
@@ -303,9 +542,10 @@ class ShizukuManager @Inject constructor(
                 }
                 if (out.size().toLong() == totalLength) out.toByteArray() else null
             }.onFailure {
+                recordException("readFileBytesChunked", it)
                 if (it is RemoteException) {
                     service = null
-                    refreshStatus()
+                    publishLiveState()
                 }
             }.getOrNull()
         }
@@ -333,9 +573,10 @@ class ShizukuManager @Inject constructor(
                 }
                 true
             }.onFailure {
+                recordException("writeFileBytesChunked", it)
                 if (it is RemoteException) {
                     service = null
-                    refreshStatus()
+                    publishLiveState()
                 }
             }.getOrDefault(false)
         }
@@ -345,7 +586,28 @@ class ShizukuManager @Inject constructor(
             if (service != null) {
                 Shizuku.unbindUserService(userServiceArgs, serviceConnection, true)
                 service = null
+                publishLiveState()
             }
         }
+    }
+
+    private fun completePendingBind(resolved: IGfxShellService?) {
+        synchronized(pendingLock) {
+            pendingBindDeferred?.complete(resolved)
+            pendingBindDeferred = null
+        }
+    }
+
+    private fun clearPendingBind(target: CompletableDeferred<IGfxShellService?>) {
+        synchronized(pendingLock) {
+            if (pendingBindDeferred === target) {
+                pendingBindDeferred = null
+            }
+        }
+    }
+
+    private fun recordException(source: String, throwable: Throwable) {
+        val msg = throwable.message?.takeIf { it.isNotBlank() } ?: throwable.javaClass.simpleName
+        lastExceptionMessage = "$source: ${throwable.javaClass.simpleName}: $msg"
     }
 }
