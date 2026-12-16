@@ -6,7 +6,8 @@ on:
       - main
       - master
     paths:
-      - "apk-distribution/app-debug.apk"
+      - "apk-distribution/app-debug.apk.part-*"
+      - "apk-distribution/app-debug.apk.sha256"
   workflow_dispatch:
 
 permissions:
@@ -14,16 +15,20 @@ permissions:
 
 jobs:
   publish-apk:
-    name: Validate and Publish Debug APK
+    name: Reassemble, Validate, and Publish Debug APK
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Validate prebuilt APK and checksum
+      - name: Reassemble APK from parts
+        run: |
+          cat apk-distribution/app-debug.apk.part-* > app-debug.apk
+
+      - name: Validate reassembled APK and checksum
         id: validate
         run: |
-          APK_PATH="apk-distribution/app-debug.apk"
+          APK_PATH="app-debug.apk"
           SHA_PATH="apk-distribution/app-debug.apk.sha256"
 
           if [ ! -s "$APK_PATH" ]; then
@@ -36,7 +41,7 @@ jobs:
             exit 1
           fi
 
-          (cd apk-distribution && sha256sum -c app-debug.apk.sha256)
+          sha256sum -c "$SHA_PATH"
           unzip -tq "$APK_PATH"
 
           APK_SIZE_BYTES=$(stat -c%s "$APK_PATH")
@@ -46,10 +51,6 @@ jobs:
           echo "size_bytes=$APK_SIZE_BYTES" >> "$GITHUB_OUTPUT"
           echo "size_human=$APK_SIZE_HUMAN" >> "$GITHUB_OUTPUT"
           echo "sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
-
-      - name: Stage APK asset for release upload
-        run: |
-          cp apk-distribution/app-debug.apk "${{ runner.temp }}/app-debug.apk"
 
       - name: Create GitHub Release
         id: release
@@ -70,7 +71,7 @@ jobs:
           - **Direct Download**: https://github.com/${{ github.repository }}/releases/latest/download/app-debug.apk
           EOF
 
-          RELEASE_URL=$(gh release create "$TAG" "${{ runner.temp }}/app-debug.apk" \
+          RELEASE_URL=$(gh release create "$TAG" app-debug.apk \
             --latest \
             --title "GFX Lite Debug APK (Build ${{ github.run_number }}.${{ github.run_attempt }})" \
             --notes-file "${{ runner.temp }}/release-notes.md")
